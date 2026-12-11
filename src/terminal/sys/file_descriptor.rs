@@ -22,6 +22,23 @@ impl FileDesc<'_> {
         Ok(result)
     }
 
+    /// Reads from the file descriptor without blocking.
+    ///
+    /// The descriptor can be a blocking tty, so check how many bytes are
+    /// buffered before reading. Returns `Ok(0)` when nothing is available,
+    /// like a read on a non-blocking descriptor would.
+    #[cfg(feature = "events")]
+    pub fn read_available(&self, buffer: &mut [u8]) -> io::Result<usize> {
+        let fd = match self {
+            FileDesc::Owned(fd) => fd.as_fd(),
+            FileDesc::Borrowed(fd) => fd.as_fd(),
+        };
+        if rustix::io::ioctl_fionread(fd)? == 0 {
+            return Ok(0);
+        }
+        self.read(buffer)
+    }
+
     pub fn raw_fd(&self) -> RawFd {
         match self {
             FileDesc::Owned(fd) => fd.as_raw_fd(),

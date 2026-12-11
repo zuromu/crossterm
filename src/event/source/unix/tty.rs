@@ -74,14 +74,16 @@ impl UnixInternalEventSource {
     }
 }
 
-/// read_complete reads from a non-blocking file descriptor
-/// until the buffer is full or it would block.
+/// read_complete reads from a file descriptor until the buffer is full or no
+/// more bytes are buffered.
 ///
-/// Similar to `std::io::Read::read_to_end`, except this function
-/// only fills the given buffer and does not read beyond that.
+/// The descriptor may be blocking, so it only reads bytes that are already
+/// available (see [`FileDesc::read_available`]). Similar to
+/// `std::io::Read::read_to_end`, except this function only fills the given
+/// buffer and does not read beyond that.
 fn read_complete(fd: &FileDesc, buf: &mut [u8]) -> io::Result<usize> {
     loop {
-        match fd.read(buf) {
+        match fd.read_available(buf) {
             Ok(x) => return Ok(x),
             Err(e) => match e.kind() {
                 io::ErrorKind::WouldBlock => return Ok(0),

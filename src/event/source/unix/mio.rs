@@ -95,14 +95,16 @@ impl EventSource for UnixInternalEventSource {
                 match token {
                     TTY_TOKEN => {
                         loop {
-                            match self.tty_fd.read(&mut self.tty_buffer) {
+                            // The tty descriptor is blocking, so only read while bytes are
+                            // buffered. Otherwise an incomplete escape sequence would block
+                            // past the poll timeout.
+                            match self.tty_fd.read_available(&mut self.tty_buffer) {
+                                Ok(0) => break,
                                 Ok(read_count) => {
-                                    if read_count > 0 {
-                                        self.parser.advance(
-                                            &self.tty_buffer[..read_count],
-                                            read_count == TTY_BUFFER_SIZE,
-                                        );
-                                    }
+                                    self.parser.advance(
+                                        &self.tty_buffer[..read_count],
+                                        read_count == TTY_BUFFER_SIZE,
+                                    );
                                 }
                                 Err(e) => {
                                     // No more data to read at the moment. We will receive another
@@ -222,5 +224,50 @@ impl Iterator for Parser {
 
     fn next(&mut self) -> Option<Self::Item> {
         self.internal_events.pop_front()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        sync::mpsc,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    use rustix::pipe::pipe;
+
+    use super::*;
+
+    // https://github.com/crossterm-rs/crossterm/issues/1223
+    #[test]
+    fn poll_timeout_with_incomplete_escape_sequence() {
+        let (reader, writer) = pipe().unwrap();
+        let mut source =
+            UnixInternalEventSource::from_file_descriptor(FileDesc::Owned(reader)).unwrap();
+
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            // The writer stays alive until the read returns, so the descriptor
+            // never reports end of file while the test waits.
+            rustix::io::write(&writer, b"\x1b[").unwrap();
+            let started = Instant::now();
+            let event = source.try_read(Some(Duration::from_millis(200)));
+            let _ = tx.send((event.map(|event| event.is_some()), started.elapsed()));
+        });
+
+        match rx.recv_timeout(Duration::from_secs(2)) {
+            Ok((event, elapsed)) => {
+                assert!(
+                    !event.unwrap(),
+                    "incomplete sequence must not produce an event"
+                );
+                assert!(
+                    elapsed < Duration::from_secs(1),
+                    "try_read returned after {elapsed:?}"
+                );
+            }
+            Err(_) => panic!("try_read blocked past its timeout"),
+        }
     }
 }
