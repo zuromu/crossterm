@@ -30,6 +30,9 @@
   events can be built without struct literals.
 - Implement `From<KeyEvent>` and `From<MouseEvent>` for `Event`, so synthetic events can be
   built with `KeyEvent::new(..).into()` instead of wrapping them in `Event::Key`/`Event::Mouse`.
+- Add `Event::ColorScheme` for the terminal color-scheme report (`CSI ? 997 ; 1 n` for
+  dark, `CSI ? 997 ; 2 n` for light) sent after a theme change or in reply to
+  `CSI ? 996 n`. Previously the report was dropped.
 
 ## Changed ⚙️
 

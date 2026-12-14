@@ -1,8 +1,9 @@
 use std::io;
 
 use crate::event::{
-    Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers, KeyboardEnhancementFlags,
-    MediaKeyCode, ModifierKeyCode, MouseButton, MouseEvent, MouseEventKind,
+    ColorScheme, Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers,
+    KeyboardEnhancementFlags, MediaKeyCode, ModifierKeyCode, MouseButton, MouseEvent,
+    MouseEventKind,
 };
 
 use crate::event::internal::InternalEvent;
@@ -180,6 +181,7 @@ pub(crate) fn parse_csi(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
         b'?' => match buffer[buffer.len() - 1] {
             b'u' => return parse_csi_keyboard_enhancement_flags(buffer),
             b'c' => return parse_csi_primary_device_attributes(buffer),
+            b'n' => return parse_csi_color_scheme(buffer),
             // A final byte we have no parser for still ends the sequence.
             // Returning Ok(None) here wedges the reader and swallows later input (#1104).
             0x40..=0x7E => return Err(could_not_parse_event_error()),
@@ -301,6 +303,25 @@ fn parse_csi_primary_device_attributes(buffer: &[u8]) -> io::Result<Option<Inter
     // See <https://vt100.net/docs/vt510-rm/DA1.html>
 
     Ok(Some(InternalEvent::PrimaryDeviceAttributes))
+}
+
+fn parse_csi_color_scheme(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
+    // ESC [ ? 997 ; Ps n
+    // 1 is dark, 2 is light. Terminals send it unsolicited after a theme change
+    // (when CSI ? 2031 h is enabled) and in reply to CSI ? 996 n.
+    // https://contour-terminal.org/vt-extensions/color-palette-update-notifications/
+    assert!(buffer.starts_with(b"\x1B[?"));
+    assert!(buffer.ends_with(b"n"));
+
+    let scheme = match &buffer[3..buffer.len() - 1] {
+        b"997;1" => ColorScheme::Dark,
+        b"997;2" => ColorScheme::Light,
+        // A finished report we do not understand must still end the sequence,
+        // otherwise the reader keeps the buffer and swallows later input (#1104).
+        _ => return Err(could_not_parse_event_error()),
+    };
+
+    Ok(Some(InternalEvent::Event(Event::ColorScheme(scheme))))
 }
 
 fn parse_modifiers(mask: u8) -> KeyModifiers {
@@ -1563,11 +1584,24 @@ mod tests {
             r.is_err(),
             "finished unrecognised CSI ? sequence must be Err, got {r:?}"
         );
-        // Color-scheme report CSI ? 997 ; 1 n
-        let r = parse_event(b"\x1B[?997;1n", false);
-        assert!(
-            r.is_err(),
-            "finished unrecognised CSI ? sequence must be Err, got {r:?}"
+        // Color-scheme reports are parsed, see test_parse_csi_color_scheme.
+    }
+
+    #[test]
+    fn test_parse_csi_color_scheme() {
+        assert_eq!(
+            parse_csi(b"\x1B[?997;1n").unwrap(),
+            Some(InternalEvent::Event(Event::ColorScheme(ColorScheme::Dark)))
         );
+        assert_eq!(
+            parse_csi(b"\x1B[?997;2n").unwrap(),
+            Some(InternalEvent::Event(Event::ColorScheme(ColorScheme::Light)))
+        );
+        // A finished report with other parameters is still an error, not an
+        // incomplete sequence (which would wedge the reader, #1104).
+        assert!(parse_csi(b"\x1B[?997;3n").is_err());
+        // A partial report waits for more bytes.
+        assert_eq!(parse_csi(b"\x1B[?997;").unwrap(), None);
+        assert_eq!(parse_csi(b"\x1B[?997;1").unwrap(), None);
     }
 }

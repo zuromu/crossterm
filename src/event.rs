@@ -314,6 +314,16 @@ pub fn try_read() -> Option<Event> {
     }
 }
 
+/// The color scheme reported by the terminal.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, PartialOrd, Ord, PartialEq, Eq, Clone, Copy, Hash)]
+pub enum ColorScheme {
+    /// The terminal uses a dark color scheme.
+    Dark,
+    /// The terminal uses a light color scheme.
+    Light,
+}
+
 /// Represents an event.
 ///
 /// New variants may be added in minor releases as crossterm learns to report more of what
@@ -322,6 +332,9 @@ pub fn try_read() -> Option<Event> {
 #[derive(Debug, PartialOrd, Ord, PartialEq, Eq, Clone, Hash)]
 #[non_exhaustive]
 pub enum Event {
+    /// The terminal's color scheme, reported in reply to `CSI ? 996 n` or after
+    /// color scheme change notifications are enabled with `CSI ? 2031 h`.
+    ColorScheme(ColorScheme),
     /// The terminal gained focus
     FocusGained,
     /// The terminal lost focus
@@ -341,6 +354,7 @@ pub enum Event {
 
 impl_is_variant! {
     Event {
+        ColorScheme(..) => is_color_scheme,
         FocusGained => is_focus_gained,
         FocusLost => is_focus_lost,
         Key(..) => is_key,
